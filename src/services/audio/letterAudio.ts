@@ -6,7 +6,7 @@ export function playLetterAudio(letter: string): Promise<void> {
     return Promise.resolve()
   }
 
-  const audio = new Audio(`/audio/letters/${lower}.mp3`)
+  const audio = new Audio(`${import.meta.env.BASE_URL}audio/letters/${lower}.mp3`)
   const playPromise = audio.play()
 
   if (!playPromise) {

@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import type { Card, TestType } from '@/db/database'
 import { normalizeTrueFalseAnswer } from '../core/evaluator'
+import { parseTagsInput } from '../core/io'
 import { X, Plus, Trash2 } from 'lucide-vue-next'
 
 const props = defineProps<{
@@ -22,6 +23,9 @@ const emit = defineEmits<{
       score: number
       customTestType: TestType
       options?: string[]
+      notes?: string
+      hint?: string
+      tags?: string[]
     }
   ): void
 }>()
@@ -31,6 +35,11 @@ const back = ref('')
 const score = ref(0)
 const customTestType = ref<TestType>('auto')
 const mcOptions = ref<string[]>(['', ''])
+const notes = ref('')
+const hint = ref('')
+const tagsInput = ref('')
+
+const parsedTags = computed(() => parseTagsInput(tagsInput.value))
 
 watch(
   () => props.isOpen,
@@ -45,12 +54,18 @@ watch(
           props.cardToEdit.options && props.cardToEdit.options.length > 0
             ? [...props.cardToEdit.options]
             : ['', '']
+        notes.value = props.cardToEdit.notes || ''
+        hint.value = props.cardToEdit.hint || ''
+        tagsInput.value = (props.cardToEdit.tags || []).join(', ')
       } else {
         front.value = ''
         back.value = ''
         score.value = 0
         customTestType.value = 'auto'
         mcOptions.value = ['', '']
+        notes.value = ''
+        hint.value = ''
+        tagsInput.value = ''
       }
     }
   }
@@ -77,6 +92,7 @@ function handleSubmit(): void {
     customTestType.value === 'multiple_choice'
       ? mcOptions.value.map((o) => o.trim()).filter(Boolean)
       : undefined
+  const cleanedTags = parseTagsInput(tagsInput.value)
 
   emit('save', {
     id: props.cardToEdit?.id,
@@ -85,7 +101,10 @@ function handleSubmit(): void {
     back: back.value.trim(),
     score: Math.max(0, Math.min(100, Number(score.value) || 0)),
     customTestType: customTestType.value,
-    options: cleanedOptions && cleanedOptions.length > 0 ? cleanedOptions : undefined
+    options: cleanedOptions && cleanedOptions.length > 0 ? cleanedOptions : undefined,
+    notes: notes.value.trim() || undefined,
+    hint: hint.value.trim() || undefined,
+    tags: cleanedTags.length > 0 ? cleanedTags : undefined
   })
 }
 </script>
@@ -107,7 +126,7 @@ function handleSubmit(): void {
               id="card-front"
               v-model="front"
               rows="2"
-              placeholder="Question or concept..."
+              placeholder="Word, question, or concept..."
               required
               autofocus
             />
@@ -152,9 +171,12 @@ function handleSubmit(): void {
               id="card-back"
               v-model="back"
               rows="3"
-              placeholder="Answer or definition..."
+              placeholder="Answer or definition... (use ' / ' or ';' for multiple valid answers)"
               required
             />
+            <p class="hint">
+              Tip: separate synonyms with <code> / </code> or <code>;</code> (e.g. <code>car / automobile</code>).
+            </p>
           </div>
 
           <div v-if="customTestType === 'multiple_choice'" class="field">
@@ -182,6 +204,39 @@ function handleSubmit(): void {
               >
                 <Trash2 :size="15" />
               </button>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="card-hint">Custom Hint (optional)</label>
+            <input
+              id="card-hint"
+              v-model="hint"
+              type="text"
+              placeholder="Mnemonic, verb tense, or clue shown on request..."
+            />
+          </div>
+
+          <div class="field">
+            <label for="card-notes">Explanation / Example (optional)</label>
+            <textarea
+              id="card-notes"
+              v-model="notes"
+              rows="2"
+              placeholder="Shown after flipping or submitting an answer..."
+            />
+          </div>
+
+          <div class="field">
+            <label for="card-tags">Tags (optional, comma-separated)</label>
+            <input
+              id="card-tags"
+              v-model="tagsInput"
+              type="text"
+              placeholder="e.g., verbs, travel, exam-1"
+            />
+            <div v-if="parsedTags.length > 0" class="tag-preview">
+              <span v-for="tag in parsedTags" :key="tag" class="badge badge-neutral">#{{ tag }}</span>
             </div>
           </div>
 
@@ -216,6 +271,20 @@ function handleSubmit(): void {
 .hint {
   font-size: 0.8rem;
   color: var(--text-muted);
+}
+
+.hint code {
+  background: var(--bg-surface-hover);
+  padding: 0.05rem 0.3rem;
+  border-radius: 4px;
+  font-size: 0.78rem;
+}
+
+.tag-preview {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-top: 0.15rem;
 }
 
 .tf-row {

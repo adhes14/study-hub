@@ -3,6 +3,7 @@ import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useFlashcardsStore } from '../flashcardsStore'
 import { useToastStore } from '@/stores/toastStore'
+import { isCardDue } from '../core/scheduler'
 import type { Deck } from '@/db/database'
 import DeckEditorModal from '../components/DeckEditorModal.vue'
 import FlashcardsImportExportModal from '../components/FlashcardsImportExportModal.vue'
@@ -11,10 +12,11 @@ import {
   Upload,
   BookOpen,
   CheckCircle,
-  AlertTriangle,
+  Clock,
   Pencil,
   Trash2,
-  FolderOpen
+  FolderOpen,
+  Volume2
 } from 'lucide-vue-next'
 
 const router = useRouter()
@@ -33,8 +35,14 @@ function deckStats(deckId: number) {
   const cards = store.getCardsForDeck(deckId)
   const count = cards.length
   const avg = count > 0 ? Math.round(cards.reduce((s, c) => s + c.score, 0) / count) : 0
-  const weak = cards.filter((c) => c.score < 30).length
-  return { count, avg, weak }
+  const due = cards.filter((c) => isCardDue(c)).length
+  return { count, avg, due }
+}
+
+function deckLangLabel(deck: Deck): string {
+  const f = (deck.frontTtsLang || deck.ttsLang || 'en-US').split('-')[0].toUpperCase()
+  const b = (deck.backTtsLang || deck.ttsLang || 'en-US').split('-')[0].toUpperCase()
+  return f === b ? f : `${f} → ${b}`
 }
 
 function scoreBadgeClass(avg: number): string {
@@ -58,6 +66,9 @@ async function handleSaveDeck(payload: {
   name: string
   description?: string
   ttsLang: string
+  frontTtsLang: string
+  backTtsLang: string
+  autoPlayTts: boolean
 }): Promise<void> {
   await store.saveDeck(payload)
   showDeckModal.value = false
@@ -83,7 +94,7 @@ async function handleDeleteDeck(deck: Deck): Promise<void> {
     <div class="page-header">
       <div>
         <h1 class="page-title">Flashcards</h1>
-        <p class="page-subtitle">Active recall decks with weighted adaptive evaluation.</p>
+        <p class="page-subtitle">Spaced repetition decks with SM-2 scheduling and bilingual audio.</p>
       </div>
       <div class="header-actions">
         <button type="button" class="btn-secondary" @click="showImportModal = true">
@@ -99,6 +110,10 @@ async function handleDeleteDeck(deck: Deck): Promise<void> {
     <div class="stats-bar card">
       <div class="stats-metrics">
         <div class="metric-item">
+          <span class="metric-label">Due Today</span>
+          <span class="metric-value due">{{ store.dueCardsCount }}</span>
+        </div>
+        <div class="metric-item">
           <span class="metric-label">Decks</span>
           <span class="metric-value">{{ store.decks.length }}</span>
         </div>
@@ -109,10 +124,6 @@ async function handleDeleteDeck(deck: Deck): Promise<void> {
         <div class="metric-item">
           <span class="metric-label">Avg Mastery</span>
           <span class="metric-value">{{ store.averageScore }}%</span>
-        </div>
-        <div class="metric-item">
-          <span class="metric-label">Needs Review</span>
-          <span class="metric-value warn">{{ store.weakCardsCount }}</span>
         </div>
       </div>
 
@@ -158,8 +169,14 @@ async function handleDeleteDeck(deck: Deck): Promise<void> {
           <span class="badge" :class="scoreBadgeClass(deckStats(deck.id!).avg)">
             {{ deckStats(deck.id!).avg }}% mastery
           </span>
-          <span v-if="deckStats(deck.id!).weak > 0" class="badge badge-low">
-            <AlertTriangle :size="12" /> {{ deckStats(deck.id!).weak }} weak
+          <span v-if="deckStats(deck.id!).due > 0" class="badge badge-due">
+            <Clock :size="12" /> {{ deckStats(deck.id!).due }} due
+          </span>
+          <span v-else-if="deckStats(deck.id!).count > 0" class="badge badge-high">
+            Caught up
+          </span>
+          <span class="badge badge-neutral lang-badge">
+            <Volume2 :size="11" /> {{ deckLangLabel(deck) }}
           </span>
         </div>
 
@@ -223,7 +240,7 @@ async function handleDeleteDeck(deck: Deck): Promise<void> {
 .stats-metrics {
   display: flex;
   flex-wrap: wrap;
-  gap: 1.5rem;
+  gap: 1.4rem;
 }
 
 .metric-item {
@@ -232,7 +249,7 @@ async function handleDeleteDeck(deck: Deck): Promise<void> {
 }
 
 .metric-label {
-  font-size: 0.75rem;
+  font-size: 0.72rem;
   font-weight: 600;
   color: var(--text-muted);
   text-transform: uppercase;
@@ -244,18 +261,19 @@ async function handleDeleteDeck(deck: Deck): Promise<void> {
   font-weight: 800;
 }
 
-.metric-value.warn {
-  color: var(--warning);
+.metric-value.due {
+  color: var(--accent-flashcards);
 }
 
 .global-actions {
   display: flex;
   gap: 0.6rem;
+  flex-wrap: wrap;
 }
 
 .deck-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
   gap: 1rem;
 }
 
@@ -306,7 +324,18 @@ async function handleDeleteDeck(deck: Deck): Promise<void> {
 .deck-badges {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.45rem;
+  gap: 0.4rem;
+}
+
+.badge-due {
+  background: var(--accent-flashcards-soft);
+  color: var(--accent-flashcards);
+}
+
+.lang-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
 }
 
 .deck-actions {
@@ -317,6 +346,7 @@ async function handleDeleteDeck(deck: Deck): Promise<void> {
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
+  flex-wrap: wrap;
 }
 
 .deck-play-btns {
@@ -335,5 +365,15 @@ async function handleDeleteDeck(deck: Deck): Promise<void> {
 
 .empty-icon {
   color: var(--text-muted);
+}
+
+@media (max-width: 520px) {
+  .global-actions {
+    width: 100%;
+  }
+  .global-actions > button {
+    flex: 1;
+    justify-content: center;
+  }
 }
 </style>

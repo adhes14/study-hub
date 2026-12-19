@@ -41,12 +41,12 @@ const moduleCards = computed(() => [
   {
     to: '/flashcards',
     title: 'Flashcards',
-    description: '3D active recall & adaptive weighted quizzes.',
+    description: '3D study & SM-2 spaced repetition quizzes.',
     stat: `${flashcardsStore.decks.length} decks • ${flashcardsStore.cards.length} cards`,
     badge:
-      flashcardsStore.weakCardsCount > 0
-        ? `${flashcardsStore.weakCardsCount} weak`
-        : `${flashcardsStore.averageScore}% avg`,
+      flashcardsStore.dueCardsCount > 0
+        ? `${flashcardsStore.dueCardsCount} due today`
+        : `${flashcardsStore.averageScore}% mastery`,
     icon: Layers,
     accent: 'var(--accent-flashcards)',
     soft: 'var(--accent-flashcards-soft)'

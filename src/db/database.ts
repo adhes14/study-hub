@@ -10,6 +10,9 @@ export interface Deck {
   name: string
   description?: string
   ttsLang?: string
+  frontTtsLang?: string
+  backTtsLang?: string
+  autoPlayTts?: boolean
   createdAt: number
   updatedAt: number
 }
@@ -22,6 +25,14 @@ export interface Card {
   score: number // 0 to 100
   customTestType?: TestType
   options?: string[]
+  notes?: string
+  hint?: string
+  tags?: string[]
+  easeFactor?: number
+  intervalDays?: number
+  repetitions?: number
+  nextReviewAt?: number
+  lapses?: number
   createdAt: number
   lastReviewedAt?: number
   timesReviewed: number
@@ -108,6 +119,17 @@ export class StudyHubDatabase extends Dexie {
     this.version(1).stores({
       decks: '++id, name, createdAt, updatedAt',
       cards: '++id, deckId, score, createdAt, lastReviewedAt',
+      documents: '++id, title, createdAt, updatedAt',
+      spellingCategories: '++id, &slug, name, isCustom',
+      spellingWords: '++id, word, categorySlug, difficulty, isCustom, createdAt, [word+categorySlug]',
+      spellingProgress: '++id, word, categorySlug, sublevel, score, lastPracticedAt, [word+categorySlug+sublevel]',
+      audioCache: '++id, text, lang, status, [text+lang]',
+      practiceHistory: '++id, module, subtype, timestamp',
+      settings: 'key'
+    })
+    this.version(2).stores({
+      decks: '++id, name, createdAt, updatedAt',
+      cards: '++id, deckId, score, nextReviewAt, createdAt, lastReviewedAt',
       documents: '++id, title, createdAt, updatedAt',
       spellingCategories: '++id, &slug, name, isCustom',
       spellingWords: '++id, word, categorySlug, difficulty, isCustom, createdAt, [word+categorySlug]',

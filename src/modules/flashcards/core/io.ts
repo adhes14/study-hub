@@ -2,6 +2,22 @@ import type { Card, Deck, TestType } from '@/db/database'
 import { normalizeTrueFalseAnswer } from './evaluator'
 import { normalizeText } from './normalizer'
 
+export interface ExportCardItem {
+  front: string
+  back: string
+  score?: number
+  customTestType?: TestType
+  options?: string[]
+  notes?: string
+  hint?: string
+  tags?: string[]
+  easeFactor?: number
+  intervalDays?: number
+  repetitions?: number
+  nextReviewAt?: number
+  lapses?: number
+}
+
 export interface ExportData {
   version: number
   exportedAt: string
@@ -9,23 +25,14 @@ export interface ExportData {
     name: string
     description?: string
     ttsLang?: string
-    cards: Array<{
-      front: string
-      back: string
-      score?: number
-      customTestType?: TestType
-      options?: string[]
-    }>
+    frontTtsLang?: string
+    backTtsLang?: string
+    autoPlayTts?: boolean
+    cards: ExportCardItem[]
   }>
 }
 
-export interface ParsedCardItem {
-  front: string
-  back: string
-  score?: number
-  customTestType?: TestType
-  options?: string[]
-}
+export interface ParsedCardItem extends ExportCardItem {}
 
 const TEST_TYPE_ALIASES: Record<string, TestType> = {
   auto: 'auto',
@@ -64,7 +71,7 @@ export function normalizeTestType(raw?: string): TestType {
   return TEST_TYPE_ALIASES[norm] ?? 'auto'
 }
 
-function parseOptionsValue(raw?: string | string[]): string[] | undefined {
+function parseListValue(raw?: string | string[], separators = /[|]/): string[] | undefined {
   if (!raw) return undefined
   if (Array.isArray(raw)) {
     const cleaned = raw.map((s) => String(s ?? '').trim()).filter(Boolean)
@@ -72,8 +79,22 @@ function parseOptionsValue(raw?: string | string[]): string[] | undefined {
   }
   const str = String(raw).trim()
   if (!str) return undefined
-  const cleaned = str.split('|').map((s) => s.trim()).filter(Boolean)
+  const cleaned = str.split(separators).map((s) => s.trim()).filter(Boolean)
   return cleaned.length > 0 ? cleaned : undefined
+}
+
+export function parseTagsInput(raw: string): string[] {
+  const seen = new Set<string>()
+  const result: string[] = []
+  for (const part of raw.split(/[,|]/)) {
+    const cleaned = part.trim()
+    const key = cleaned.toLowerCase()
+    if (cleaned && !seen.has(key)) {
+      seen.add(key)
+      result.push(cleaned)
+    }
+  }
+  return result
 }
 
 export function parseCSV(content: string): ParsedCardItem[] {
@@ -144,6 +165,9 @@ export function parseCSV(content: string): ParsedCardItem[] {
   let scoreIdx = -1
   let typeIdx = -1
   let optionsIdx = -1
+  let notesIdx = -1
+  let hintIdx = -1
+  let tagsIdx = -1
 
   if (hasHeader) {
     firstRow.forEach((col, idx) => {
@@ -173,6 +197,19 @@ export function parseCSV(content: string): ParsedCardItem[] {
         typeIdx = idx
       } else if (col.includes('option') || col.includes('opcion')) {
         optionsIdx = idx
+      } else if (
+        col.includes('note') ||
+        col.includes('nota') ||
+        col.includes('explicacion') ||
+        col.includes('explanation') ||
+        col.includes('example') ||
+        col.includes('ejemplo')
+      ) {
+        notesIdx = idx
+      } else if (col.includes('hint') || col.includes('pista')) {
+        hintIdx = idx
+      } else if (col.includes('tag') || col.includes('etiqueta')) {
+        tagsIdx = idx
       }
     })
   }
@@ -189,6 +226,9 @@ export function parseCSV(content: string): ParsedCardItem[] {
       let score = 0
       let customTestType: TestType = 'auto'
       let options: string[] | undefined
+      let notes: string | undefined
+      let hint: string | undefined
+      let tags: string[] | undefined
 
       if (hasHeader) {
         if (scoreIdx >= 0 && row[scoreIdx] !== undefined) {
@@ -201,7 +241,16 @@ export function parseCSV(content: string): ParsedCardItem[] {
           customTestType = normalizeTestType(row[typeIdx])
         }
         if (optionsIdx >= 0 && row[optionsIdx]) {
-          options = parseOptionsValue(row[optionsIdx])
+          options = parseListValue(row[optionsIdx])
+        }
+        if (notesIdx >= 0 && row[notesIdx]) {
+          notes = row[notesIdx].trim() || undefined
+        }
+        if (hintIdx >= 0 && row[hintIdx]) {
+          hint = row[hintIdx].trim() || undefined
+        }
+        if (tagsIdx >= 0 && row[tagsIdx]) {
+          tags = parseListValue(row[tagsIdx], /[|,]/)
         }
       } else if (row.length >= 3 && row[2] !== '') {
         const col2 = row[2].trim()
@@ -212,12 +261,12 @@ export function parseCSV(content: string): ParsedCardItem[] {
             customTestType = normalizeTestType(row[3])
           }
           if (row.length >= 5 && row[4]) {
-            options = parseOptionsValue(row[4])
+            options = parseListValue(row[4])
           }
         } else if (isRecognizedTestType(col2)) {
           customTestType = normalizeTestType(col2)
           if (row.length >= 4 && row[3]) {
-            options = parseOptionsValue(row[3])
+            options = parseListValue(row[3])
           }
         }
       }
@@ -227,9 +276,10 @@ export function parseCSV(content: string): ParsedCardItem[] {
       }
 
       const item: ParsedCardItem = { front, back, score, customTestType }
-      if (options && options.length > 0) {
-        item.options = options
-      }
+      if (options && options.length > 0) item.options = options
+      if (notes) item.notes = notes
+      if (hint) item.hint = hint
+      if (tags && tags.length > 0) item.tags = tags
       results.push(item)
     }
   }
@@ -238,7 +288,7 @@ export function parseCSV(content: string): ParsedCardItem[] {
 }
 
 export function exportDeckToCSV(cards: Card[]): string {
-  const header = 'Front,Back,Score,Type,Options'
+  const header = 'Front,Back,Score,Type,Options,Notes,Hint,Tags'
   const escapeCol = (val: string | number): string => {
     const str = String(val ?? '')
     if (str.includes(',') || str.includes('"') || str.includes('\n')) {
@@ -253,7 +303,10 @@ export function exportDeckToCSV(cards: Card[]): string {
       escapeCol(c.back),
       escapeCol(c.score),
       escapeCol(c.customTestType || 'auto'),
-      escapeCol((c.options || []).join('|'))
+      escapeCol((c.options || []).join('|')),
+      escapeCol(c.notes || ''),
+      escapeCol(c.hint || ''),
+      escapeCol((c.tags || []).join('|'))
     ].join(',')
   )
 
@@ -262,22 +315,31 @@ export function exportDeckToCSV(cards: Card[]): string {
 
 export function exportToJSON(decksWithCards: Array<{ deck: Deck; cards: Card[] }>): string {
   const payload: ExportData = {
-    version: 1,
+    version: 2,
     exportedAt: new Date().toISOString(),
     decks: decksWithCards.map(({ deck, cards }) => ({
       name: deck.name,
       description: deck.description,
       ttsLang: deck.ttsLang,
+      frontTtsLang: deck.frontTtsLang,
+      backTtsLang: deck.backTtsLang,
+      autoPlayTts: deck.autoPlayTts,
       cards: cards.map((c) => {
-        const exportedCard: ExportData['decks'][number]['cards'][number] = {
+        const exportedCard: ExportCardItem = {
           front: c.front,
           back: c.back,
           score: c.score,
           customTestType: c.customTestType || 'auto'
         }
-        if (c.options && c.options.length > 0) {
-          exportedCard.options = [...c.options]
-        }
+        if (c.options && c.options.length > 0) exportedCard.options = [...c.options]
+        if (c.notes) exportedCard.notes = c.notes
+        if (c.hint) exportedCard.hint = c.hint
+        if (c.tags && c.tags.length > 0) exportedCard.tags = [...c.tags]
+        if (c.easeFactor !== undefined) exportedCard.easeFactor = c.easeFactor
+        if (c.intervalDays !== undefined) exportedCard.intervalDays = c.intervalDays
+        if (c.repetitions !== undefined) exportedCard.repetitions = c.repetitions
+        if (c.nextReviewAt !== undefined) exportedCard.nextReviewAt = c.nextReviewAt
+        if (c.lapses !== undefined) exportedCard.lapses = c.lapses
         return exportedCard
       })
     }))
@@ -286,9 +348,7 @@ export function exportToJSON(decksWithCards: Array<{ deck: Deck; cards: Card[] }
   return JSON.stringify(payload, null, 2)
 }
 
-function normalizeImportedJsonCard(
-  item: Record<string, unknown>
-): ExportData['decks'][number]['cards'][number] | null {
+function normalizeImportedJsonCard(item: Record<string, unknown>): ExportCardItem | null {
   if (!item || typeof item.front !== 'string' || typeof item.back !== 'string') return null
   const front = item.front.trim()
   let back = item.back.trim()
@@ -305,21 +365,33 @@ function normalizeImportedJsonCard(
       ? Math.max(0, Math.min(100, Math.round(item.score)))
       : 0
 
-  const options = parseOptionsValue(
+  const options = parseListValue(
     Array.isArray(item.options) || typeof item.options === 'string'
       ? (item.options as string | string[])
       : undefined
   )
+  const tags = parseListValue(
+    Array.isArray(item.tags) || typeof item.tags === 'string'
+      ? (item.tags as string | string[])
+      : undefined,
+    /[|,]/
+  )
 
-  const card: ExportData['decks'][number]['cards'][number] = {
+  const card: ExportCardItem = {
     front,
     back,
     score,
     customTestType
   }
-  if (options && options.length > 0) {
-    card.options = options
-  }
+  if (options && options.length > 0) card.options = options
+  if (typeof item.notes === 'string' && item.notes.trim()) card.notes = item.notes.trim()
+  if (typeof item.hint === 'string' && item.hint.trim()) card.hint = item.hint.trim()
+  if (tags && tags.length > 0) card.tags = tags
+  if (typeof item.easeFactor === 'number' && !isNaN(item.easeFactor)) card.easeFactor = item.easeFactor
+  if (typeof item.intervalDays === 'number' && !isNaN(item.intervalDays)) card.intervalDays = item.intervalDays
+  if (typeof item.repetitions === 'number' && !isNaN(item.repetitions)) card.repetitions = item.repetitions
+  if (typeof item.nextReviewAt === 'number' && !isNaN(item.nextReviewAt)) card.nextReviewAt = item.nextReviewAt
+  if (typeof item.lapses === 'number' && !isNaN(item.lapses)) card.lapses = item.lapses
   return card
 }
 
@@ -334,10 +406,13 @@ export function parseJSON(jsonStr: string): ExportData {
         name: String(d.name || 'Imported Deck'),
         description: d.description ? String(d.description) : undefined,
         ttsLang: typeof d.ttsLang === 'string' ? d.ttsLang : undefined,
+        frontTtsLang: typeof d.frontTtsLang === 'string' ? d.frontTtsLang : undefined,
+        backTtsLang: typeof d.backTtsLang === 'string' ? d.backTtsLang : undefined,
+        autoPlayTts: typeof d.autoPlayTts === 'boolean' ? d.autoPlayTts : undefined,
         cards: Array.isArray(d.cards)
           ? d.cards
               .map((c) => normalizeImportedJsonCard(c as Record<string, unknown>))
-              .filter((c): c is ExportData['decks'][number]['cards'][number] => c !== null)
+              .filter((c): c is ExportCardItem => c !== null)
           : []
       }))
     }
@@ -353,7 +428,7 @@ export function parseJSON(jsonStr: string): ExportData {
           description: 'Deck created from JSON import',
           cards: parsed
             .map((c) => normalizeImportedJsonCard(c as Record<string, unknown>))
-            .filter((c): c is ExportData['decks'][number]['cards'][number] => c !== null)
+            .filter((c): c is ExportCardItem => c !== null)
         }
       ]
     }
@@ -371,6 +446,9 @@ export function toPlainCardRecords(
     const rawOptions = Array.isArray(item.options)
       ? item.options.map((opt) => String(opt ?? '').trim()).filter(Boolean)
       : []
+    const rawTags = Array.isArray(item.tags)
+      ? item.tags.map((tag) => String(tag ?? '').trim()).filter(Boolean)
+      : []
 
     return {
       deckId: Number(deckId),
@@ -379,6 +457,14 @@ export function toPlainCardRecords(
       score: Math.max(0, Math.min(100, Math.round(Number(item.score) || 0))),
       customTestType: item.customTestType || 'auto',
       options: rawOptions.length > 0 ? rawOptions : undefined,
+      notes: item.notes?.trim() || undefined,
+      hint: item.hint?.trim() || undefined,
+      tags: rawTags.length > 0 ? rawTags : undefined,
+      easeFactor: item.easeFactor,
+      intervalDays: item.intervalDays,
+      repetitions: item.repetitions,
+      nextReviewAt: item.nextReviewAt,
+      lapses: item.lapses,
       createdAt: createdAt + idx,
       timesReviewed: 0,
       timesCorrect: 0

@@ -2,16 +2,22 @@ import type { Card } from '@/db/database'
 import { normalizeText } from './normalizer'
 
 export type ResolvedTestType = 'multiple_choice' | 'text' | 'cloze' | 'true_false'
+export type StudyDirection = 'front_to_back' | 'back_to_front' | 'mixed'
+export type ResolvedDirection = 'front_to_back' | 'back_to_front'
 
 export interface MultipleChoicePayload {
   type: 'multiple_choice'
   options: string[]
   correctAnswer: string
+  promptText: string
+  direction: ResolvedDirection
 }
 
 export interface TextPayload {
   type: 'text'
   expectedAnswer: string
+  promptText: string
+  direction: ResolvedDirection
 }
 
 export interface ClozePayload {
@@ -22,11 +28,15 @@ export interface ClozePayload {
     id: number
     expectedWord: string
   }>
+  promptText?: string
+  direction?: ResolvedDirection
 }
 
 export interface TrueFalsePayload {
   type: 'true_false'
   correctAnswer: 'True' | 'False'
+  promptText: string
+  direction: ResolvedDirection
 }
 
 export type EvaluationQuestion =
@@ -34,6 +44,13 @@ export type EvaluationQuestion =
   | TextPayload
   | ClozePayload
   | TrueFalsePayload
+
+export function resolveCardDirection(direction: StudyDirection): ResolvedDirection {
+  if (direction === 'mixed') {
+    return Math.random() < 0.5 ? 'front_to_back' : 'back_to_front'
+  }
+  return direction
+}
 
 export function normalizeTrueFalseAnswer(value: string): 'True' | 'False' {
   const norm = normalizeText(value)
@@ -88,12 +105,30 @@ const STOP_WORDS = new Set([
   'que', 'es'
 ])
 
-function getDistinctOtherAnswers(card: Card, pool: Card[]): string[] {
-  const normCurrent = normalizeText(card.back)
+function getEffectiveDirection(card: Card, requested: ResolvedDirection): ResolvedDirection {
+  // True/False cards and cards with explicit custom distractors are authored front->back.
+  if (card.customTestType === 'true_false') return 'front_to_back'
+  if (
+    card.customTestType === 'multiple_choice' &&
+    card.options &&
+    card.options.length > 0
+  ) {
+    return 'front_to_back'
+  }
+  return requested
+}
+
+function getDistinctOtherSides(
+  card: Card,
+  pool: Card[],
+  side: 'front' | 'back'
+): string[] {
+  const currentText = side === 'front' ? card.front : card.back
+  const normCurrent = normalizeText(currentText)
   const set = new Set<string>()
   for (const other of pool) {
     if (other.id !== card.id) {
-      const trimmed = other.back.trim()
+      const trimmed = (side === 'front' ? other.front : other.back).trim()
       if (trimmed && normalizeText(trimmed) !== normCurrent) {
         set.add(trimmed)
       }
@@ -102,17 +137,33 @@ function getDistinctOtherAnswers(card: Card, pool: Card[]): string[] {
   return Array.from(set)
 }
 
-export function determineTestType(card: Card, pool: Card[]): ResolvedTestType {
+export function determineTestType(
+  card: Card,
+  pool: Card[],
+  direction: ResolvedDirection = 'front_to_back',
+  preferWritten = false
+): ResolvedTestType {
+  const effectiveDir = getEffectiveDirection(card, direction)
+  const answerSide: 'front' | 'back' = effectiveDir === 'back_to_front' ? 'front' : 'back'
+  const answer = (answerSide === 'front' ? card.front : card.back).trim()
+
+  if (preferWritten && card.customTestType !== 'true_false') {
+    const wordCount = answer.split(/\s+/).filter(Boolean).length
+    return wordCount >= 9 || answer.length >= 55 ? 'cloze' : 'text'
+  }
+
   if (card.customTestType && card.customTestType !== 'auto') {
     if (card.customTestType === 'true_false') {
       return 'true_false'
     }
     if (card.customTestType === 'multiple_choice') {
-      const explicitOptions = buildExplicitMultipleChoiceOptions(card)
-      if (explicitOptions.length >= 2) {
-        return 'multiple_choice'
+      if (effectiveDir === 'front_to_back') {
+        const explicitOptions = buildExplicitMultipleChoiceOptions(card)
+        if (explicitOptions.length >= 2) {
+          return 'multiple_choice'
+        }
       }
-      const distinctOtherAnswers = getDistinctOtherAnswers(card, pool)
+      const distinctOtherAnswers = getDistinctOtherSides(card, pool, answerSide)
       if (distinctOtherAnswers.length >= 3) {
         return 'multiple_choice'
       }
@@ -121,7 +172,6 @@ export function determineTestType(card: Card, pool: Card[]): ResolvedTestType {
     return card.customTestType
   }
 
-  const answer = card.back.trim()
   const wordCount = answer.split(/\s+/).filter(Boolean).length
   const charCount = answer.length
 
@@ -130,7 +180,7 @@ export function determineTestType(card: Card, pool: Card[]): ResolvedTestType {
   }
 
   if (wordCount <= 4 && charCount <= 35) {
-    const distractors = getDistinctOtherAnswers(card, pool)
+    const distractors = getDistinctOtherSides(card, pool, answerSide)
     if (distractors.length >= 3) {
       return 'multiple_choice'
     }
@@ -139,46 +189,71 @@ export function determineTestType(card: Card, pool: Card[]): ResolvedTestType {
   return 'text'
 }
 
-export function buildEvaluationQuestion(card: Card, pool: Card[]): EvaluationQuestion {
-  const testType = determineTestType(card, pool)
+export function buildEvaluationQuestion(
+  card: Card,
+  pool: Card[],
+  options: { direction?: ResolvedDirection; preferWritten?: boolean } = {}
+): EvaluationQuestion {
+  const requestedDir = options.direction ?? 'front_to_back'
+  const effectiveDir = getEffectiveDirection(card, requestedDir)
+  const promptText = (effectiveDir === 'back_to_front' ? card.back : card.front).trim()
+  const answerSide: 'front' | 'back' = effectiveDir === 'back_to_front' ? 'front' : 'back'
+  const expectedText = (answerSide === 'front' ? card.front : card.back).trim()
+
+  const testType = determineTestType(card, pool, effectiveDir, options.preferWritten)
 
   if (testType === 'true_false') {
     return {
       type: 'true_false',
-      correctAnswer: normalizeTrueFalseAnswer(card.back)
+      correctAnswer: normalizeTrueFalseAnswer(card.back),
+      promptText: card.front.trim(),
+      direction: 'front_to_back'
     }
   }
 
   if (testType === 'multiple_choice') {
-    const explicitOptions = buildExplicitMultipleChoiceOptions(card)
-    if (explicitOptions.length >= 2) {
-      const shuffled = [...explicitOptions].sort(() => Math.random() - 0.5)
-      return {
-        type: 'multiple_choice',
-        options: shuffled,
-        correctAnswer: card.back.trim()
+    if (effectiveDir === 'front_to_back') {
+      const explicitOptions = buildExplicitMultipleChoiceOptions(card)
+      if (explicitOptions.length >= 2) {
+        const shuffled = [...explicitOptions].sort(() => Math.random() - 0.5)
+        return {
+          type: 'multiple_choice',
+          options: shuffled,
+          correctAnswer: expectedText,
+          promptText,
+          direction: effectiveDir
+        }
       }
     }
 
-    const otherAnswers = getDistinctOtherAnswers(card, pool)
+    const otherAnswers = getDistinctOtherSides(card, pool, answerSide)
     const shuffledOthers = [...otherAnswers].sort(() => Math.random() - 0.5)
     const distractors = shuffledOthers.slice(0, 3)
-    const allOptions = [...distractors, card.back.trim()].sort(() => Math.random() - 0.5)
+    const allOptions = [...distractors, expectedText].sort(() => Math.random() - 0.5)
 
     return {
       type: 'multiple_choice',
       options: allOptions,
-      correctAnswer: card.back.trim()
+      correctAnswer: expectedText,
+      promptText,
+      direction: effectiveDir
     }
   }
 
   if (testType === 'cloze') {
-    return buildClozeQuestion(card.back.trim())
+    const cloze = buildClozeQuestion(expectedText)
+    return {
+      ...cloze,
+      promptText,
+      direction: effectiveDir
+    }
   }
 
   return {
     type: 'text',
-    expectedAnswer: card.back.trim()
+    expectedAnswer: expectedText,
+    promptText,
+    direction: effectiveDir
   }
 }
 

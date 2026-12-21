@@ -15,6 +15,7 @@ import {
   importLegacyFlascardsJson,
   triggerBlobDownload
 } from '@/services/backup/backupService'
+import GoogleDriveSyncPanel from '@/components/sync/GoogleDriveSyncPanel.vue'
 import { Download, Upload, Volume2, Eye, EyeOff, ShieldCheck } from 'lucide-vue-next'
 
 const settingsStore = useSettingsStore()
@@ -285,6 +286,8 @@ async function handleLegacyFlascardsImport(event: Event): Promise<void> {
           </div>
         </div>
       </section>
+
+      <GoogleDriveSyncPanel />
 
       <!-- Unified Backup & Legacy Migration -->
       <section class="card panel">

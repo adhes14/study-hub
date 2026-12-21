@@ -29,7 +29,7 @@ You can create new decks (or add cards to an existing deck) from **Flashcards â†
 - **Supported columns (with header):** `Front`, `Back`, `Score`, `Type`, `Options`, `Notes`, `Hint`, `Tags` (Spanish aliases like `Puntuacion`, `Tipo`, `Opciones`, `Nota`/`Explicacion`/`Ejemplo`, `Pista`, and `Etiqueta` are also accepted).
 - **Without header:** `Front,Back`, `Front,Back,Score,[Type],[Options]`, or `Front,Back,Type,[Options]`.
 - **`Score`:** integer from `0` to `100` (defaults to `0`).
-- **`Type`:** `auto`, `multiple_choice` (`mc`), `text`, `cloze`, or `true_false` (`tf`, `vf`, `boolean`). Spanish aliases (`opcion_multiple`, `texto`, `completar`, `verdadero_falso`, etc.) are supported. For `true_false`, values such as `True`/`False`, `Yes`/`No`, `1`/`0`, `Verdadero`/`Falso`, or `Si` are normalized automatically.
+- **`Type`:** `auto`, `multiple_choice` (`mc`), `text` (1â€“3 words, preferably 1; longer answers automatically switch to `cloze`), `cloze`, or `true_false` (`tf`, `vf`, `boolean`). Spanish aliases (`opcion_multiple`, `texto`, `completar`, `verdadero_falso`, etc.) are supported. For `true_false`, values such as `True`/`False`, `Yes`/`No`, `1`/`0`, `Verdadero`/`Falso`, or `Si` are normalized automatically.
 - **`Options`:** custom multiple-choice distractors separated by `|` (e.g., `POST|PUT|DELETE`).
 - **`Tags`:** separated by `|` or `,` (e.g., `verbs|travel`).
 - **Multiple valid answers:** separate synonyms in `Back` with ` / ` (with spaces, so terms like `TCP/IP` are preserved) or `;`.
@@ -38,7 +38,7 @@ You can create new decks (or add cards to an existing deck) from **Flashcards â†
 
 ```csv
 Front,Back,Score,Type,Options,Notes,Hint,Tags
-"What does HTTP GET do?",Requests data without modifying it,0,text,,"Safe and idempotent method","Starts with Requests",http|web
+"What does HTTP GET do?",Requests data without modifying it,0,cloze,,"Safe and idempotent method","Starts with Requests",http|web
 "HTTP safe read method",GET,0,multiple_choice,POST|PUT|DELETE,"Common REST method",,http|rest
 "Car (Spanish)",auto / coche,0,text,,"Both terms are accepted","4 or 5 letters",vocab|travel
 "Service Workers work offline",True,0,true_false,,"Enables offline PWA caching",,pwa

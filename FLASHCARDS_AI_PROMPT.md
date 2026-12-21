@@ -53,17 +53,17 @@ Entrega únicamente JSON válido (sin comentarios, sin comas finales, codificaci
 
 StudyHub evalúa cada tipo con reglas específicas:
 
-1. `"text"` — Para respuestas cortas y precisas (1–6 palabras, términos, traducciones, siglas).
+1. `"text"` — SOLO para respuestas muy cortas: **de preferencia 1 sola palabra, máximo 3 palabras** (términos, traducciones, siglas, cifras o nombres cortos). Nunca uses frases ni definiciones.
+   - Si la respuesta principal supera las **3 palabras** (o ≥ 55 caracteres), StudyHub la convierte **automáticamente a `cloze`** durante la evaluación.
    - La app ignora mayúsculas, tildes y puntuación de borde, y tolera pequeños errores tipográficos (según la longitud).
-   - **Sinónimos / respuestas alternativas válidas**: sepáralas con ` / ` (CON espacios alrededor de la barra, para no romper siglas como `TCP/IP` o `CI/CD`) o con `;`.
-   - Pon **PRIMERO la respuesta más común/canónica**, porque las pistas automáticas por letras usan únicamente la primera alternativa.
-   - Si una respuesta tiene ≥ 9 palabras o ≥ 55 caracteres, en modo escucha la app la convierte automáticamente a `cloze`.
+   - **Sinónimos / respuestas alternativas válidas**: sepáralas con ` / ` (CON espacios alrededor de la barra, para no romper siglas como `TCP/IP` o `CI/CD`) o con `;`. Cada alternativa debe cumplir la regla de 1 palabra de preferencia y máximo 3 palabras.
+   - Pon **PRIMERO la respuesta más común/canónica**, porque las pistas automáticas por letras y el conteo de palabras usan únicamente la primera alternativa.
 
 2. `"multiple_choice"` — Para distinguir conceptos confundibles, definiciones breves o reglas.
    - Incluye siempre 3 distractores plausibles en `options`.
    - Con `options` explícitas, StudyHub fija automáticamente la dirección a `front → back`.
    - Mantén `back` como una sola respuesta limpia (evita sinónimos con ` / ` en opción múltiple).
-   - Nota: si omites `options` y el mazo tiene menos de 3 respuestas distintas de otras tarjetas, la app caerá en modo `"text"`.
+   - Nota: si omites `options` y el mazo tiene menos de 3 respuestas distintas de otras tarjetas, la app caerá en `"text"` (si tiene 1–3 palabras) o en `"cloze"` (si supera las 3 palabras).
 
 3. `"true_false"` — Para mitos frecuentes, distinciones sutiles y verificación de comprensión.
    - `front` DEBE ser una **afirmación declarativa clara e inequívoca** (nunca una pregunta).
@@ -71,15 +71,15 @@ StudyHub evalúa cada tipo con reglas específicas:
    - Equilibra aproximadamente 50% `"True"` y 50% `"False"`, y en `notes` explica siempre por qué es verdadera o falsa (sobre todo en las `"False"`).
    - Siempre se evalúa `front → back`.
 
-4. `"cloze"` — Para completar definiciones o frases clave.
+4. `"cloze"` — Para completar definiciones o frases clave (4 o más palabras).
    - **IMPORTANTE**: StudyHub NO usa sintaxis tipo Anki (`{{c1::...}}`) ni guiones bajos (`___`). **NUNCA** escribas `{{c1::}}` ni huecos manuales.
    - Escribe la **oración o definición completa en `back`** (idealmente de 8 a 20 palabras, con palabras clave alfabéticas de ≥ 4 letras sin símbolos pegados). StudyHub enmascara automáticamente 1 o 2 palabras relevantes (excluyendo artículos/conectores comunes en español e inglés).
    - `front` debe ser una pregunta o contexto breve que indique qué concepto se define.
 
 5. `"auto"` — Solo si quieres delegar la elección a StudyHub:
-   - ≥ 9 palabras o ≥ 55 caracteres en la respuesta → `cloze`.
-   - ≤ 4 palabras y ≤ 35 caracteres (y ≥ 3 otras respuestas distintas en el mazo) → `multiple_choice`.
-   - Resto de casos → `text`.
+   - `> 3` palabras (o ≥ 55 caracteres en la respuesta principal) → `cloze`.
+   - `≤ 3` palabras y `≤ 35` caracteres (y ≥ 3 otras respuestas distintas en el mazo) → `multiple_choice`.
+   - Resto de casos (1–3 palabras sin suficientes distractores o con > 35 caracteres) → `text`.
 
 ## 4. Restricciones de formato y calidad pedagógica
 
@@ -164,7 +164,7 @@ Reglas adicionales para CSV en StudyHub:
 - **Una sola línea física por tarjeta**: StudyHub divide por saltos de línea antes de leer comillas, así que NO uses saltos de línea dentro de ninguna celda.
 - Delimitador: coma (`,`). Envuelve entre comillas dobles (`"..."`) cualquier campo que contenga comas o comillas, y duplica las comillas internas (`""`).
 - `Score`: siempre `0`.
-- `Type`: `auto`, `multiple_choice`, `true_false`, `text` o `cloze`.
+- `Type`: `auto`, `multiple_choice`, `true_false`, `text` (1–3 palabras, de preferencia 1; si supera 3 palabras cambia a `cloze`) o `cloze`.
 - `Options`: solo para `multiple_choice`, separadas por barra vertical `|` (ej. `POST|PUT|DELETE`). Déjalo vacío en otros tipos.
 - `Tags`: separadas por `|` (ej. `metodos|rest`), sin `#`.
 - `Back`: en `true_false` usa `True` o `False`; en sinónimos de `text` usa ` / ` o `;`.

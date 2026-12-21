@@ -15,6 +15,26 @@ import {
 } from '@/db/database'
 import { parseJSON, toPlainCardRecords } from '@/modules/flashcards/core/io'
 
+/**
+ * Settings that must never leave the device (secrets and per-device sync state).
+ * They are excluded from every export/sync and preserved on every restore.
+ */
+export const LOCAL_ONLY_SETTING_KEYS: readonly string[] = [
+  'googleTtsApiKey',
+  'googleDriveClientId',
+  'syncDeviceId',
+  'syncDeviceName',
+  'syncLastRevision',
+  'syncLastSyncedAt',
+  'syncLastContentHash',
+  'syncDirty',
+  'syncLocalUpdatedAt'
+]
+
+export function isLocalOnlySettingKey(key: string): boolean {
+  return LOCAL_ONLY_SETTING_KEYS.includes(key)
+}
+
 export interface StudyHubBackupPayload {
   app: 'study-hub'
   version: number
@@ -32,10 +52,44 @@ export interface StudyHubBackupPayload {
   }
 }
 
-export async function exportStudyHubZip(options: { includeAudio?: boolean } = {}): Promise<Blob> {
-  const includeAudio = options.includeAudio ?? true
-  const zip = new JSZip()
+/** A backup fully loaded in memory: JSON tables plus audio records with their blobs. */
+export interface ParsedBackup {
+  payload: StudyHubBackupPayload
+  audioRecords: AudioCacheRecord[]
+}
 
+export interface BackupCounts {
+  decks: number
+  cards: number
+  notes: number
+  words: number
+  progress: number
+  history: number
+  audios: number
+}
+
+export function audioBlobPath(audio: { text: string; lang: string }): string {
+  return `audios/${encodeURIComponent(audio.text)}_${encodeURIComponent(audio.lang)}.mp3`
+}
+
+export function countBackup(parsed: ParsedBackup): BackupCounts {
+  const t = parsed.payload.tables
+  return {
+    decks: t.decks?.length || 0,
+    cards: t.cards?.length || 0,
+    notes: t.documents?.length || 0,
+    words: t.spellingWords?.length || 0,
+    progress: t.spellingProgress?.length || 0,
+    history: t.practiceHistory?.length || 0,
+    audios: parsed.audioRecords.filter((a) => a.status === 'ready' && a.blob).length
+  }
+}
+
+/** Reads the whole database into an in-memory backup (local-only settings excluded). */
+export async function buildStudyHubBackup(
+  options: { includeAudio?: boolean } = {}
+): Promise<ParsedBackup> {
+  const includeAudio = options.includeAudio ?? true
   const [
     decks,
     cards,
@@ -58,41 +112,56 @@ export async function exportStudyHubZip(options: { includeAudio?: boolean } = {}
     db.audioCache.toArray()
   ])
 
-  const filteredSettings = settings.filter((s) => s.key !== 'googleTtsApiKey')
-  const serializedAudio: Array<Omit<AudioCacheRecord, 'blob'> & { blobRef?: string }> = []
-
-  if (includeAudio) {
-    for (const audio of audioCache) {
-      const { blob, ...rest } = audio
-      if (audio.status === 'ready' && blob) {
-        const filename = `audios/${encodeURIComponent(audio.text)}_${encodeURIComponent(audio.lang)}.mp3`
-        zip.file(filename, blob)
-        serializedAudio.push({ ...rest, blobRef: filename })
-      } else {
-        serializedAudio.push(rest)
+  const audioRecords = includeAudio ? audioCache : []
+  return {
+    payload: {
+      app: 'study-hub',
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      tables: {
+        decks,
+        cards,
+        documents,
+        spellingCategories,
+        spellingWords,
+        spellingProgress,
+        practiceHistory,
+        settings: settings.filter((s) => !isLocalOnlySettingKey(s.key)),
+        audioCache: []
       }
+    },
+    audioRecords
+  }
+}
+
+export async function serializeBackupToZip(parsed: ParsedBackup): Promise<Blob> {
+  const zip = new JSZip()
+  const serializedAudio: StudyHubBackupPayload['tables']['audioCache'] = []
+
+  for (const audio of parsed.audioRecords) {
+    const { blob, ...rest } = audio
+    if (audio.status === 'ready' && blob) {
+      const filename = audioBlobPath(audio)
+      zip.file(filename, blob, { compression: 'STORE' })
+      serializedAudio.push({ ...rest, blobRef: filename })
+    } else {
+      serializedAudio.push(rest)
     }
   }
 
   const payload: StudyHubBackupPayload = {
-    app: 'study-hub',
-    version: 1,
-    exportedAt: new Date().toISOString(),
-    tables: {
-      decks,
-      cards,
-      documents,
-      spellingCategories,
-      spellingWords,
-      spellingProgress,
-      practiceHistory,
-      settings: filteredSettings,
-      audioCache: serializedAudio
-    }
+    ...parsed.payload,
+    tables: { ...parsed.payload.tables, audioCache: serializedAudio }
   }
-
-  zip.file('studyhub-backup.json', JSON.stringify(payload, null, 2))
+  zip.file('studyhub-backup.json', JSON.stringify(payload), {
+    compression: 'DEFLATE',
+    compressionOptions: { level: 6 }
+  })
   return zip.generateAsync({ type: 'blob' })
+}
+
+export async function exportStudyHubZip(options: { includeAudio?: boolean } = {}): Promise<Blob> {
+  return serializeBackupToZip(await buildStudyHubBackup(options))
 }
 
 export function triggerBlobDownload(filename: string, blob: Blob): void {
@@ -106,12 +175,7 @@ export function triggerBlobDownload(filename: string, blob: Blob): void {
   URL.revokeObjectURL(url)
 }
 
-export async function restoreStudyHubZip(file: File): Promise<{
-  decks: number
-  cards: number
-  notes: number
-  words: number
-}> {
+export async function parseStudyHubZip(file: Blob): Promise<ParsedBackup> {
   const zip = await JSZip.loadAsync(file)
   const backupFile = zip.file('studyhub-backup.json')
   if (!backupFile) {
@@ -123,8 +187,6 @@ export async function restoreStudyHubZip(file: File): Promise<{
   if (payload.app !== 'study-hub' || !payload.tables) {
     throw new Error('Unrecognized StudyHub backup format.')
   }
-
-  const existingKey = await db.settings.get('googleTtsApiKey')
 
   const audioRecords: AudioCacheRecord[] = []
   for (const item of payload.tables.audioCache || []) {
@@ -151,8 +213,18 @@ export async function restoreStudyHubZip(file: File): Promise<{
       lastPlayedAt: item.lastPlayedAt
     })
   }
+  return { payload, audioRecords }
+}
 
-  const t = payload.tables
+/**
+ * Atomically replaces every synced table with the given backup.
+ * Local-only settings (API keys, sync state) are preserved.
+ */
+export async function applyBackupToDb(parsed: ParsedBackup): Promise<void> {
+  const t = parsed.payload.tables
+  const existingSettings = await db.settings.toArray()
+  const localOnly = existingSettings.filter((s) => isLocalOnlySettingKey(s.key))
+
   await db.transaction(
     'rw',
     [
@@ -192,18 +264,27 @@ export async function restoreStudyHubZip(file: File): Promise<{
       if (t.practiceHistory?.length) {
         await db.practiceHistory.bulkAdd(t.practiceHistory.map(stripReactive))
       }
-      if (t.settings?.length) await db.settings.bulkAdd(t.settings.map(stripReactive))
-      if (existingKey) await db.settings.put(existingKey)
-      if (audioRecords.length) await db.audioCache.bulkAdd(audioRecords)
+      if (t.settings?.length) {
+        await db.settings.bulkAdd(
+          t.settings.filter((s) => !isLocalOnlySettingKey(s.key)).map(stripReactive)
+        )
+      }
+      if (localOnly.length) await db.settings.bulkPut(localOnly)
+      if (parsed.audioRecords.length) await db.audioCache.bulkAdd(parsed.audioRecords)
     }
   )
+}
 
-  return {
-    decks: t.decks?.length || 0,
-    cards: t.cards?.length || 0,
-    notes: t.documents?.length || 0,
-    words: t.spellingWords?.length || 0
-  }
+export async function restoreStudyHubZip(file: File): Promise<{
+  decks: number
+  cards: number
+  notes: number
+  words: number
+}> {
+  const parsed = await parseStudyHubZip(file)
+  await applyBackupToDb(parsed)
+  const c = countBackup(parsed)
+  return { decks: c.decks, cards: c.cards, notes: c.notes, words: c.words }
 }
 
 export interface LegacySpellingBeeRaw {

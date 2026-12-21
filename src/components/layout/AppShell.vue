@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import { useRoute, RouterLink } from 'vue-router'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { usePwaStore } from '@/stores/pwaStore'
+import { useSyncStore } from '@/stores/syncStore'
 import {
   LayoutDashboard,
   Layers,
@@ -15,15 +16,26 @@ import {
   Moon,
   Download,
   X,
-  GraduationCap
+  GraduationCap,
+  CloudCheck,
+  CloudAlert,
+  RefreshCw
 } from 'lucide-vue-next'
 import ToastContainer from './ToastContainer.vue'
 import ConfirmDialog from './ConfirmDialog.vue'
 import PwaInstallModal from './PwaInstallModal.vue'
+import SyncConflictModal from '@/components/sync/SyncConflictModal.vue'
 
 const route = useRoute()
 const settingsStore = useSettingsStore()
 const pwaStore = usePwaStore()
+const syncStore = useSyncStore()
+
+const syncTitle = computed(() => {
+  if (syncStore.isSyncing) return 'Syncing with Google Drive…'
+  if (syncStore.dirty) return 'Local changes pending sync'
+  return 'Google Drive: up to date'
+})
 
 const navItems = [
   { to: '/', label: 'Dashboard', shortLabel: 'Home', icon: LayoutDashboard, accent: 'var(--primary)' },
@@ -92,6 +104,18 @@ function isActive(to: string): boolean {
         </button>
 
         <RouterLink
+          v-if="syncStore.isConfigured"
+          :to="{ path: '/settings', hash: '#google-drive-sync' }"
+          class="sidebar-link"
+          :title="syncTitle"
+        >
+          <RefreshCw v-if="syncStore.isSyncing" :size="19" class="sync-spin" />
+          <CloudAlert v-else-if="syncStore.dirty" :size="19" class="sync-warn" />
+          <CloudCheck v-else :size="19" class="sync-ok" />
+          <span>{{ syncStore.dirty ? 'Sync pending' : 'Drive synced' }}</span>
+        </RouterLink>
+
+        <RouterLink
           to="/settings"
           class="sidebar-link"
           :class="{ 'is-active': isActive('/settings') }"
@@ -140,6 +164,16 @@ function isActive(to: string): boolean {
           <Sun v-if="settingsStore.resolvedTheme === 'dark'" :size="18" />
           <Moon v-else :size="18" />
         </button>
+        <RouterLink
+          v-if="syncStore.isConfigured"
+          :to="{ path: '/settings', hash: '#google-drive-sync' }"
+          class="icon-btn"
+          :aria-label="syncTitle"
+        >
+          <RefreshCw v-if="syncStore.isSyncing" :size="18" class="sync-spin" />
+          <CloudAlert v-else-if="syncStore.dirty" :size="18" class="sync-warn" />
+          <CloudCheck v-else :size="18" class="sync-ok" />
+        </RouterLink>
         <RouterLink
           to="/settings"
           class="icon-btn"
@@ -196,10 +230,29 @@ function isActive(to: string): boolean {
     <ToastContainer />
     <ConfirmDialog />
     <PwaInstallModal />
+    <SyncConflictModal />
   </div>
 </template>
 
 <style scoped>
+.sync-warn {
+  color: #d97706;
+}
+
+.sync-ok {
+  color: var(--success);
+}
+
+.sync-spin {
+  animation: sync-spin 1s linear infinite;
+}
+
+@keyframes sync-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .app-shell {
   min-height: 100vh;
   display: flex;

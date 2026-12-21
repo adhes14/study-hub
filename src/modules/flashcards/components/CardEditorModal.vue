@@ -1,7 +1,11 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import type { Card, TestType } from '@/db/database'
-import { normalizeTrueFalseAnswer } from '../core/evaluator'
+import {
+  getAnswerWordCount,
+  MAX_TEXT_ANSWER_WORDS,
+  normalizeTrueFalseAnswer
+} from '../core/evaluator'
 import { parseTagsInput } from '../core/io'
 import { X, Plus, Trash2 } from 'lucide-vue-next'
 
@@ -40,6 +44,10 @@ const hint = ref('')
 const tagsInput = ref('')
 
 const parsedTags = computed(() => parseTagsInput(tagsInput.value))
+const backWordCount = computed(() => getAnswerWordCount(back.value))
+const isTextAnswerTooLong = computed(
+  () => customTestType.value === 'text' && backWordCount.value > MAX_TEXT_ANSWER_WORDS
+)
 
 watch(
   () => props.isOpen,
@@ -138,7 +146,7 @@ function handleSubmit(): void {
               <option value="auto">Auto (Smart selection based on answer length)</option>
               <option value="multiple_choice">Multiple Choice</option>
               <option value="true_false">True / False</option>
-              <option value="text">Written Answer</option>
+              <option value="text">Written Answer (1–3 words, ideally 1)</option>
               <option value="cloze">Cloze (Fill in the blank)</option>
             </select>
           </div>
@@ -176,6 +184,14 @@ function handleSubmit(): void {
             />
             <p class="hint">
               Tip: separate synonyms with <code> / </code> or <code>;</code> (e.g. <code>car / automobile</code>).
+            </p>
+            <p v-if="customTestType === 'text'" class="hint" :class="{ 'hint-warning': isTextAnswerTooLong }">
+              <template v-if="isTextAnswerTooLong">
+                Primary answer has {{ backWordCount }} words (max {{ MAX_TEXT_ANSWER_WORDS }}). During evaluation it will automatically switch to Cloze.
+              </template>
+              <template v-else>
+                Written answers work best with 1 word (max {{ MAX_TEXT_ANSWER_WORDS }} words). Longer answers automatically switch to Cloze.
+              </template>
             </p>
           </div>
 
@@ -271,6 +287,11 @@ function handleSubmit(): void {
 .hint {
   font-size: 0.8rem;
   color: var(--text-muted);
+}
+
+.hint-warning {
+  color: var(--warning);
+  font-weight: 600;
 }
 
 .hint code {

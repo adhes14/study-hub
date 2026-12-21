@@ -22,7 +22,14 @@ import {
   normalizeText,
   splitAcceptedAnswers
 } from '../normalizer'
-import { buildClozeQuestion, buildEvaluationQuestion, normalizeTrueFalseAnswer } from '../evaluator'
+import {
+  buildClozeQuestion,
+  buildEvaluationQuestion,
+  determineTestType,
+  getAnswerWordCount,
+  isShortTextAnswer,
+  normalizeTrueFalseAnswer
+} from '../evaluator'
 import { exportDeckToCSV, exportToJSON, parseCSV, parseJSON, parseTagsInput } from '../io'
 
 const makeCard = (overrides: Partial<Card>): Card => ({
@@ -246,5 +253,47 @@ describe('flashcards core', () => {
       expect(q.options).toContain('POST')
       expect(q.options).toContain('DELETE')
     }
+  })
+
+  it('enforces max 3 words for text test type and falls back to cloze for longer answers', () => {
+    expect(getAnswerWordCount('GET')).toBe(1)
+    expect(getAnswerWordCount('car / automobile')).toBe(1)
+    expect(getAnswerWordCount('get up / wake up')).toBe(2)
+    expect(getAnswerWordCount('one two three')).toBe(3)
+    expect(getAnswerWordCount('one two three four')).toBe(4)
+
+    expect(isShortTextAnswer('car / automobile / vehicle / auto / sedan / coupe / ride')).toBe(true)
+    expect(isShortTextAnswer('one two three')).toBe(true)
+    expect(isShortTextAnswer('one two three four')).toBe(false)
+
+    // Explicit text: <= 3 words stays text, >= 4 words switches to cloze
+    const shortText = makeCard({ id: 1, front: 'Car', back: 'car / automobile', customTestType: 'text' })
+    const threeWordText = makeCard({ id: 2, front: 'Phrase', back: 'read only access', customTestType: 'text' })
+    const longText = makeCard({
+      id: 3,
+      front: 'What does GET do?',
+      back: 'Requests data without modifying',
+      customTestType: 'text'
+    })
+    expect(determineTestType(shortText, [shortText])).toBe('text')
+    expect(determineTestType(threeWordText, [threeWordText])).toBe('text')
+    expect(determineTestType(longText, [longText])).toBe('cloze')
+
+    // Auto mode: >= 4 words switches to cloze; 1-3 words without enough distractors stays text
+    const fourWordAuto = makeCard({ id: 4, front: 'Q', back: 'one two three four', customTestType: 'auto' })
+    expect(determineTestType(fourWordAuto, [fourWordAuto])).toBe('cloze')
+
+    // Listening mode (preferWritten): >= 4 words switches to cloze
+    expect(determineTestType(fourWordAuto, [fourWordAuto], 'front_to_back', true)).toBe('cloze')
+    expect(determineTestType(threeWordText, [threeWordText], 'front_to_back', true)).toBe('text')
+
+    // MC fallback with insufficient distractors: >= 4 words switches to cloze
+    const longMcFallback = makeCard({
+      id: 5,
+      front: 'Q',
+      back: 'one two three four',
+      customTestType: 'multiple_choice'
+    })
+    expect(determineTestType(longMcFallback, [longMcFallback])).toBe('cloze')
   })
 })

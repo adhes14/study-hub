@@ -1,5 +1,7 @@
 import type { Card } from '@/db/database'
-import { normalizeText } from './normalizer'
+import { normalizeText, splitAcceptedAnswers } from './normalizer'
+
+export const MAX_TEXT_ANSWER_WORDS = 3
 
 export type ResolvedTestType = 'multiple_choice' | 'text' | 'cloze' | 'true_false'
 export type StudyDirection = 'front_to_back' | 'back_to_front' | 'mixed'
@@ -137,6 +139,18 @@ function getDistinctOtherSides(
   return Array.from(set)
 }
 
+export function getAnswerWordCount(answer: string): number {
+  const primary = splitAcceptedAnswers(answer)[0] ?? answer.trim()
+  if (!primary) return 0
+  return primary.split(/\s+/).filter(Boolean).length
+}
+
+export function isShortTextAnswer(answer: string): boolean {
+  const primary = splitAcceptedAnswers(answer)[0] ?? answer.trim()
+  const wordCount = primary ? primary.split(/\s+/).filter(Boolean).length : 0
+  return wordCount >= 1 && wordCount <= MAX_TEXT_ANSWER_WORDS && primary.length < 55
+}
+
 export function determineTestType(
   card: Card,
   pool: Card[],
@@ -148,8 +162,7 @@ export function determineTestType(
   const answer = (answerSide === 'front' ? card.front : card.back).trim()
 
   if (preferWritten && card.customTestType !== 'true_false') {
-    const wordCount = answer.split(/\s+/).filter(Boolean).length
-    return wordCount >= 9 || answer.length >= 55 ? 'cloze' : 'text'
+    return isShortTextAnswer(answer) ? 'text' : 'cloze'
   }
 
   if (card.customTestType && card.customTestType !== 'auto') {
@@ -167,19 +180,23 @@ export function determineTestType(
       if (distinctOtherAnswers.length >= 3) {
         return 'multiple_choice'
       }
-      return 'text'
+      return isShortTextAnswer(answer) ? 'text' : 'cloze'
+    }
+    if (card.customTestType === 'text') {
+      return isShortTextAnswer(answer) ? 'text' : 'cloze'
     }
     return card.customTestType
   }
 
-  const wordCount = answer.split(/\s+/).filter(Boolean).length
-  const charCount = answer.length
+  const primaryAnswer = splitAcceptedAnswers(answer)[0] ?? answer
+  const wordCount = primaryAnswer ? primaryAnswer.split(/\s+/).filter(Boolean).length : 0
+  const charCount = primaryAnswer.length
 
-  if (wordCount >= 9 || charCount >= 55) {
+  if (wordCount > MAX_TEXT_ANSWER_WORDS || charCount >= 55) {
     return 'cloze'
   }
 
-  if (wordCount <= 4 && charCount <= 35) {
+  if (wordCount <= MAX_TEXT_ANSWER_WORDS && charCount <= 35) {
     const distractors = getDistinctOtherSides(card, pool, answerSide)
     if (distractors.length >= 3) {
       return 'multiple_choice'
